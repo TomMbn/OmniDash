@@ -5,7 +5,7 @@
     <header class="view-head">
       <h1 class="view-title">
         Dressing,{{ ' ' }}<br class="view-break" />
-        <span class="view-title-soft">{{ activeTab === 'generator' ? 'tenue du moment' : `${pieceCount} pièce${pieceCount > 1 ? 's' : ''}` }}</span>
+        <span class="view-title-soft">{{ subtitle }}</span>
       </h1>
       <div class="head-actions">
         <a class="btn btn--light" :href="STYLISTE_CLAUDE_URL" target="_blank" rel="noopener noreferrer">
@@ -225,6 +225,9 @@
         <p class="card-sub">Décris ton premier vêtement pour commencer.</p>
       </section>
     </div>
+
+    <!-- ═══ PARFUMS ═══ -->
+    <PerfumeTab v-if="activeTab === 'perfumes'" />
   </div>
 </template>
 
@@ -233,6 +236,9 @@ import { ref, reactive, onMounted, computed, watch } from 'vue'
 import { supabase } from '@/supabase'
 import { useAuth } from '@/composables/useAuth'
 import { useConfirm } from '@/composables/useConfirm'
+import { usePerfumes } from '@/composables/usePerfumes'
+import { ownedOf } from '@/utils/dressing/perfumes'
+import PerfumeTab from '@/components/dressing/PerfumeTab.vue'
 import { marked } from 'marked'
 import { createLucideIcon } from 'lucide-vue-next'
 import { trousers, wardrobe as wardrobeNode } from '@lucide/lab'
@@ -264,7 +270,8 @@ const STYLISTE_CLAUDE_URL = 'https://claude.ai/artifact/Nk9moC5VsDUGqYT8PHXbVj'
 const activeTab = ref('generator')
 const tabs = [
   { id: 'generator', label: 'Générateur' },
-  { id: 'wardrobe', label: 'Placard' }
+  { id: 'wardrobe', label: 'Placard' },
+  { id: 'perfumes', label: 'Parfums' }
 ]
 
 // ── GENERATOR LOGIC ──
@@ -442,6 +449,17 @@ const largestGroup = computed(() =>
   Math.max(1, ...groupedWardrobe.value.map(group => group.itemsCount))
 )
 
+// Sans liste chargée, le sous-titre n'annonce aucun nombre.
+const { items: perfumes, loaded: perfumesLoaded } = usePerfumes()
+
+const subtitle = computed(() => {
+  if (activeTab.value === 'generator') return 'tenue du moment'
+  if (activeTab.value === 'wardrobe') return `${pieceCount.value} pièce${pieceCount.value > 1 ? 's' : ''}`
+  if (!perfumesLoaded.value) return 'parfums'
+  const bottles = ownedOf(perfumes.value).length
+  return `${bottles} flacon${bottles > 1 ? 's' : ''}`
+})
+
 const itemDetails = (item) =>
   [item.color, item.brand, item.style].filter(Boolean).join(', ')
 
@@ -608,7 +626,7 @@ onMounted(async () => {
 .segmented-btn {
   flex: 1;
   min-height: 44px;
-  padding: 0 var(--space-5);
+  padding: 0 var(--space-3);
   border: none;
   border-radius: var(--radius-pill);
   background: none;
@@ -1077,7 +1095,7 @@ onMounted(async () => {
   }
 
   .head-actions { flex-direction: row; align-items: center; flex-shrink: 0; }
-  .segmented { flex-shrink: 0; width: 280px; }
+  .segmented { flex-shrink: 0; width: 320px; }
   .banner { padding: var(--space-6); }
   .card { padding: 20px; }
   .generator { grid-template-columns: repeat(2, minmax(0, 1fr)); }
