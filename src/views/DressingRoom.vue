@@ -1079,12 +1079,6 @@ onMounted(async () => {
 
 /* ── Tablette ── */
 @media (min-width: 768px) {
-  .view-head {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-  }
-
   .view-break { display: none; }
 
   .view-title {
@@ -1103,6 +1097,15 @@ onMounted(async () => {
   .wardrobe { grid-template-columns: 340px minmax(0, 1fr); }
   .add { position: sticky; top: 0; }
   .item-list { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-5); }
+}
+
+/* Avec le rail, le titre et les onglets ne tiennent côte à côte qu'à partir de cette largeur. */
+@media (min-width: 960px) {
+  .view-head {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
 }
 
 /* ── Desktop ── */
