@@ -1,5 +1,6 @@
 -- Onglet Parfums du dressing : parfums possédés et repérés.
 -- À exécuter en entier dans le SQL Editor Supabase. Rejouable sans erreur ni perte de données.
+-- Toujours lancer le fichier complet, jamais une sélection.
 -- Ensuite, relancer dressing_mcp.sql et relire son audit.
 -- Tout tient dans un seul bloc : la table n'existe jamais sans ses règles de sécurité.
 
@@ -47,5 +48,9 @@ create policy "Users manage their own perfumes"
 drop policy if exists oauth_interdit on public.perfumes;
 create policy oauth_interdit on public.perfumes as restrictive for all to authenticated
   using ((auth.jwt() ->> 'client_id') is null) with check ((auth.jwt() ->> 'client_id') is null);
+
+-- Droits d'accès par l'API : ils ne sont plus accordés d'office aux nouvelles tables.
+revoke all on table public.perfumes from anon;
+grant select, insert, update, delete on table public.perfumes to authenticated;
 
 commit;
