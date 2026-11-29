@@ -152,8 +152,11 @@ const close = () => {
 }
 
 // Le navigateur peut fermer la fenêtre de lui-même (touche Échap répétée).
+// Pendant un enregistrement, elle se rouvre pour garder la saisie en cas d'échec.
 const onClose = () => {
-  if (props.item && !dialog.value?.open) emit('close')
+  if (!props.item || dialog.value?.open) return
+  if (props.saving) dialog.value.showModal()
+  else emit('close')
 }
 
 const isCount = (value) => value === '' || /^\d+$/.test(String(value))

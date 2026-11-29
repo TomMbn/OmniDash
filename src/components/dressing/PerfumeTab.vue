@@ -10,7 +10,7 @@
       <section class="card" aria-labelledby="owned-title">
         <div class="section-head">
           <h2 id="owned-title" class="card-title">Mes flacons</h2>
-          <button class="shop-btn shop-btn--dark" aria-label="Ajouter un flacon" @click="openForm({ status: 'possede' })">
+          <button class="shop-btn shop-btn--dark" :disabled="busy" aria-label="Ajouter un flacon" @click="openForm({ status: 'possede' })">
             <Plus :size="16" stroke-width="2" aria-hidden="true" />
             Ajouter
           </button>
@@ -183,7 +183,8 @@ const submit = async (row) => {
 
 const acquire = async (item) => {
   const saved = await whileBusy(() => setOwned(item, true))
-  if (saved) openForm(saved)
+  // Une fenêtre déjà ouverte garde sa saisie.
+  if (saved && !editing.value) openForm(saved)
 }
 
 const release = (item) => whileBusy(() => setOwned(item, false))
