@@ -7,7 +7,8 @@ export const SEASONS = [
   { id: 'hiver', label: 'Hiver' },
 ]
 
-export const OCCASIONS = ['Travail', 'Sport', 'Soirée', 'Détente', 'Habillé']
+// Daily est un repère « tous les jours » ; les autres sont des occasions.
+export const OCCASIONS = ['Daily', 'Travail', 'Sport', 'Soirée', 'Détente', 'Habillé']
 
 export const CATEGORIES = [
   { id: 'travail', label: 'Cours et travail' },

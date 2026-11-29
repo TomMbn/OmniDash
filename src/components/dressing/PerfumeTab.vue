@@ -71,6 +71,7 @@
                 {{ item.name }}
                 <span v-if="item.brand" class="perfume-brand">{{ item.brand }}</span>
               </h3>
+              <p v-if="wearTags(item)" class="meta">{{ wearTags(item) }}</p>
               <p v-if="scoreLine(item)" class="score">{{ scoreLine(item) }}</p>
               <p v-if="scoreLine(item) && item.surveyed_on" class="meta">Relevé le {{ frenchDate(item.surveyed_on) }}</p>
 

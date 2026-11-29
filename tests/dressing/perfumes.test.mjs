@@ -39,6 +39,11 @@ test('un aller-retour par le formulaire ne perd aucun champ', () => {
   assert.deepEqual(toRow(toDraft(item)), item)
 })
 
+test('le repère Daily est gardé par le formulaire', () => {
+  const row = toRow({ ...toDraft(null), name: 'X', occasions: ['Travail', 'Daily'] })
+  assert.deepEqual(row.occasions, ['Daily', 'Travail'])
+})
+
 test('seules les sources en https sont gardées', () => {
   assert.deepEqual(safeSources([{ label: 'ok', url: 'https://a.fr' }, { label: 'x', url: 'javascript:alert(1)' }, { label: 'y', url: 'http://a.fr' }, null]), [{ label: 'ok', url: 'https://a.fr' }])
   assert.deepEqual(safeSources(null), [])
