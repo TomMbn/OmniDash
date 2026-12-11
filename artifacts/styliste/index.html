@@ -134,7 +134,11 @@ button { font: inherit; color: inherit; }
 
 .panneau { display: flex; flex-direction: column; gap: 18px; }
 .choix { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.choix legend { padding: 0; margin-bottom: 8px; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-secondary); }
+.choix legend, .meteo-titre { padding: 0; margin-bottom: 8px; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-secondary); }
+.meteo { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.meteo .meteo-titre { margin-bottom: 2px; }
+.meteo-ligne { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.meteo-ligne p { font-size: 0.9375rem; min-width: 0; flex: 1 1 240px; font-variant-numeric: tabular-nums; }
 .pastilles { display: flex; flex-wrap: wrap; gap: 8px; }
 .pastilles input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .pastilles label {
@@ -240,8 +244,16 @@ button { font: inherit; color: inherit; }
         <input type="radio" name="occasion" id="occ-habille" value="Habillé"><label for="occ-habille">Habillé</label>
       </div>
     </fieldset>
-    <fieldset class="choix">
-      <legend>Météo</legend>
+    <div class="meteo">
+      <p class="meteo-titre">Météo à Angers</p>
+      <div class="meteo-ligne">
+        <p id="meteo-texte" role="status">Lecture de la météo en cours.</p>
+        <button type="button" class="bouton discret" id="relire-meteo" disabled>Relire la météo</button>
+      </div>
+      <p class="etat" id="meteo-note"></p>
+    </div>
+    <fieldset class="choix" id="choix-meteo" hidden>
+      <legend>Météo au choix</legend>
       <div class="pastilles">
         <input type="radio" name="meteo" id="met-chaud" value="Chaud"><label for="met-chaud">Chaud</label>
         <input type="radio" name="meteo" id="met-pluie" value="Pluie"><label for="met-pluie">Pluie</label>
@@ -295,11 +307,15 @@ import {
   todayParis, previousDay, availableFor, askOutfit, normalizePieces, connectorFailure,
   buildOutfitPrompt, buildManquesPrompt, askManques, manquesForStorage, storedManques,
   historyFromDocs, historyRows, makeEntry, repeatNotes, autoRefresh, forOccasion,
-  reservedShoesNote
+  reservedShoesNote, parseForecast, weatherWindow, weatherTexts, weatherFailure, recentWear
 } from './logic.js'
 
 const SERVEUR = 'OmniDash'
 const OUTIL = 'lire_dressing'
+const METEO_SERVEUR = 'AccuWeather®'
+const METEO_OUTIL = 'widgets-hourly-claude'
+// Seul le centre d'Angers est demandé : 135974 est son identifiant AccuWeather.
+const METEO_ENTREE = { queryParams: { locationKey: '135974', unit: 'metric', lang: 'fr' } }
 const $ = (id) => document.getElementById(id)
 
 const etat = {
@@ -308,6 +324,7 @@ const etat = {
   history: {}, historyState: 'chargement',
   proposition: null, manquesBrut: null, luA: 0, derniereErreur: null, arrete: false, desabonner: null,
   today: todayParis(new Date()),
+  meteo: null, meteoLue: 0, meteoErreur: null, meteoLecture: true, meteoGeneration: 0,
   occupe: false, claudeCoupe: false,
   confirmationSuppression: null
 }
@@ -346,7 +363,7 @@ function verifierJour() {
     $('etat-porter').textContent = 'Cette proposition date d’hier. Demandez une nouvelle tenue pour aujourd’hui.'
   }
 }
-setInterval(verifierJour, 60000)
+setInterval(() => { verifierJour(); afficherMeteo() }, 60000)
 
 // Petits outils d'affichage
 
@@ -387,8 +404,11 @@ function alerte(texte, grave) {
 
 function majBoutons() {
   const pret = !etat.arrete && Array.isArray(etat.pieces) && Boolean(etat.sample) && !etat.claudeCoupe && !etat.occupe
-  $('proposer').disabled = !pret
-  $('autre').disabled = !pret
+  // Une tenue attend la météo, mais pas l'analyse des manques.
+  const attenteMeteo = etat.meteoLecture && !etat.meteo
+  $('proposer').disabled = !pret || attenteMeteo
+  $('autre').disabled = !pret || attenteMeteo
+  $('relire-meteo').disabled = etat.arrete || etat.meteoLecture || !etat.mcp
   $('analyser').disabled = !pret
   $('porter').disabled = etat.arrete || etat.occupe || !baseOk()
   if (etat.arrete) $('relire').disabled = true
@@ -437,14 +457,14 @@ function retirerDressing() {
 
 function attendre(ms) { return new Promise((r) => setTimeout(r, ms)) }
 
-async function appelDressing() {
+async function appelConnecteur(serveur, outil, entree) {
   try {
-    return await etat.mcp.callTool(SERVEUR, OUTIL, undefined, { cache: false })
+    return await etat.mcp.callTool(serveur, outil, entree, { cache: false })
   } catch (e) {
     if (e?.retryable !== true) throw e
     const delai = Math.min(Number(e.retryAfterMs) || 0, 60000) + 500 + Math.random() * 1000
     await attendre(delai)
-    return etat.mcp.callTool(SERVEUR, OUTIL, undefined, { cache: false })
+    return etat.mcp.callTool(serveur, outil, entree, { cache: false })
   }
 }
 
@@ -483,7 +503,7 @@ async function lireDressing() {
   let code
   if (etat.mcp) {
     try {
-      const resultat = await appelDressing()
+      const resultat = await appelConnecteur(SERVEUR, OUTIL, undefined)
       if (generation !== etat.generation) return
       const pieces = normalizePieces(resultat?.payload)
       if (pieces) {
@@ -516,6 +536,8 @@ async function lireDressing() {
     retirerDressing()
     etat.history = {}
     etat.manquesBrut = null
+    etat.meteo = null
+    afficherMeteo()
     $('historique').replaceChildren()
     alerte(panne.message, true)
     afficherSource()
@@ -560,10 +582,82 @@ function apresDressing() {
   majBoutons()
 }
 
+// Météo
+
+function fenetreMeteo() {
+  return etat.meteo ? weatherWindow(etat.meteo, valeur('occasion'), new Date()) : null
+}
+
+function afficherMeteo() {
+  const fenetre = etat.arrete ? null : fenetreMeteo()
+  let ligne
+  if (etat.arrete) ligne = 'Météo indisponible.'
+  else if (fenetre) ligne = weatherTexts(fenetre).line
+  else if (etat.meteoLecture) ligne = 'Lecture de la météo en cours.'
+  else {
+    const raison = etat.meteoErreur ? weatherFailure(etat.meteoErreur) : 'La prévision n’est plus à jour.'
+    ligne = `${raison} Choisissez la météo ci-dessous.`
+  }
+  // La ligne n'est réécrite que si elle change : un lecteur d'écran ne la répète pas.
+  if ($('meteo-texte').textContent !== ligne) $('meteo-texte').textContent = ligne
+  dire('meteo-note', fenetre?.note ?? '')
+  $('choix-meteo').hidden = etat.arrete || Boolean(fenetre) || etat.meteoLecture
+}
+
+async function lireMeteo() {
+  if (etat.arrete) return
+  const generation = ++etat.meteoGeneration
+  etat.meteoLecture = true
+  afficherMeteo()
+  majBoutons()
+  // Sans réponse au bout de 15 secondes, le choix manuel revient ; une réponse
+  // tardive le remplacera.
+  const minuterie = setTimeout(() => {
+    if (generation !== etat.meteoGeneration) return
+    etat.meteoLecture = false
+    etat.meteoErreur = 'upstream_error'
+    afficherMeteo()
+    majBoutons()
+  }, 15000)
+  let heures = null
+  let code = 'absent'
+  if (etat.mcp) {
+    try {
+      const resultat = await appelConnecteur(METEO_SERVEUR, METEO_OUTIL, METEO_ENTREE)
+      heures = parseForecast(resultat?.payload) ?? parseForecast(resultat?.structuredContent)
+      code = 'reponse_illisible'
+    } catch (e) {
+      code = typeof e?.code === 'string' ? e.code : 'upstream_error'
+    }
+  }
+  clearTimeout(minuterie)
+  if (generation !== etat.meteoGeneration) return
+  etat.meteoLecture = false
+  if (heures) {
+    etat.meteo = heures
+    etat.meteoLue = Date.now()
+    etat.meteoErreur = null
+  } else {
+    etat.meteoErreur = code
+    // Après un refus d'accès, la prévision déjà lue n'est plus utilisée.
+    if (!connectorFailure(code).useCache) etat.meteo = null
+    // Compte changé : la lecture du dressing arrête toute la page.
+    if (connectorFailure(code).stop) lireDressing()
+  }
+  afficherMeteo()
+  majBoutons()
+}
+
+$('relire-meteo').addEventListener('click', lireMeteo)
+for (const radio of document.querySelectorAll('input[name="occasion"]')) radio.addEventListener('change', afficherMeteo)
+
 $('relire').addEventListener('click', lireDressing)
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return
   verifierJour()
+  const meteoAncienne = Date.now() - etat.meteoLue > 3600000
+  if (etat.mcp && !etat.arrete && !etat.occupe && !etat.meteoLecture && meteoAncienne && autoRefresh(etat.meteoErreur)) lireMeteo()
+  else afficherMeteo()
   if (!autoRefresh(etat.derniereErreur)) return
   if (etat.mcp && !etat.occupe && (!etat.luA || Date.now() - etat.luA > 300000)) lireDressing()
 })
@@ -634,7 +728,18 @@ async function proposer() {
   verifierJour()
   if (!verifierAvantDemande('etat-tenue')) return
   const occasion = valeur('occasion')
-  const meteo = valeur('meteo')
+  const choixAffiche = !$('choix-meteo').hidden
+  const fenetre = fenetreMeteo()
+  afficherMeteo()
+  // La prévision vient d'expirer : le choix manuel s'affiche avant toute demande.
+  if (!fenetre && !choixAffiche) {
+    dire('etat-tenue', 'Choisissez la météo, puis relancez la proposition.')
+    return
+  }
+  const textes = fenetre ? weatherTexts(fenetre) : null
+  // meteo est gardée dans l'historique, meteoDetail part vers Claude.
+  const meteo = textes ? textes.short : valeur('meteo')
+  const meteoDetail = textes ? textes.prompt : meteo
   const today = etat.today
   const regleApplicable = etat.historyState === 'ok' || etat.historyState === 'provisoire'
   const dressing = etat.pieces
@@ -649,7 +754,8 @@ async function proposer() {
   dire('etat-porter', '')
   dire('etat-tenue', 'Claude prépare une tenue.')
   try {
-    const result = await askOutfit(demandeur(ctl.signal), buildOutfitPrompt(dispo.pieces, occasion, meteo), dispo.pieces)
+    const recent = regleApplicable ? recentWear(dressing, etat.history, today) : []
+    const result = await askOutfit(demandeur(ctl.signal), buildOutfitPrompt(dispo.pieces, occasion, meteoDetail, recent), dispo.pieces)
     if (!result.ok) {
       dire('etat-tenue', `Claude n’a pas donné de tenue valide après deux essais (${result.error}) Réessayez.`, true)
       return
@@ -978,6 +1084,7 @@ async function demarrer() {
   afficherHistorique()
   majBoutons()
   await lireDressing()
+  await lireMeteo()
 }
 
 demarrer()

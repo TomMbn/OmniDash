@@ -155,7 +155,7 @@ test('une erreur de Claude remonte sans relance', async () => {
 import {
   normalizePieces, connectorFailure, buildOutfitPrompt, buildManquesPrompt,
   parseManques, askManques, manquesForStorage, storedManques,
-  historyFromDocs, historyRows, makeEntry, repeatNotes
+  historyFromDocs, historyRows, makeEntry, repeatNotes, recentWear
 } from '../../artifacts/styliste/logic.js'
 
 test('historique absent ou ids invalides ne lèvent rien', () => {
@@ -371,7 +371,7 @@ test('répétitions expliquées pour les pièces retenues seulement', () => {
   assert.match(notes[0].message, /aucun autre bas/)
 })
 
-import { autoRefresh, forOccasion } from '../../artifacts/styliste/logic.js'
+import { parseForecast, weatherWindow, weatherTexts, weatherFailure, autoRefresh, forOccasion } from '../../artifacts/styliste/logic.js'
 
 test('relecture automatique après un succès ou une panne passagère', () => {
   for (const code of [null, undefined, 'server_unavailable', 'upstream_error', 'tool_error', 'rate_limited', 'reponse_illisible', 'code_inconnu']) {
@@ -429,4 +429,112 @@ test('pas de raison si la tenue a des chaussures', () => {
 test('pas de raison si aucune chaussure n’a été écartée', () => {
   assert.equal(reservedShoesNote(souliers, 'Habillé', ['chaussures']), null)
   assert.equal(reservedShoesNote(souliers.filter((x) => x.id !== 'r'), 'Travail', ['chaussures']), null)
+})
+
+// Prévision par heure d'AccuWeather, réduite aux champs utiles.
+const heure = (date, temp, ressenti, pluie, vent) => ({
+  date, temperatureValue: temp, realFeelValue: ressenti,
+  extended: { rainProbability: `${pluie} %`, windValue: vent }
+})
+const journee = parseForecast({
+  hourlyForecast: [
+    heure('2026-11-29T09:00:00+01:00', 6.2, 3.8, 10, 9),
+    heure('2026-11-29T14:00:00+01:00', 11.4, 9.2, 65, 18),
+    heure('2026-11-29T18:00:00+01:00', 9.1, 7.0, 40, 12),
+    heure('2026-11-29T23:00:00+01:00', 7.6, 5.1, 20, 8),
+    heure('2026-11-30T00:00:00+01:00', -4, -9, 90, 60)
+  ]
+})
+const aHeure = (texte) => new Date(`2026-11-29T${texte}:00+01:00`)
+
+test('parseForecast garde les heures complètes et écarte le reste', () => {
+  assert.equal(journee.length, 5)
+  assert.deepEqual(journee[1], { at: Date.parse('2026-11-29T14:00:00+01:00'), temp: 11.4, feels: 9.2, rain: 65, wind: 18 })
+  const hostile = parseForecast({ hourlyForecast: [null, 'x', { date: 'hier' }, heure('2026-11-29T09:00:00+01:00', 'chaud', 1, 1, 1), heure('2026-11-29T10:00:00+01:00', 5, 4, 3, 2)] })
+  assert.equal(hostile.length, 1)
+})
+
+test('parseForecast renvoie null sans heure exploitable', () => {
+  for (const charge of [null, undefined, 'texte', {}, { hourlyForecast: [] }, { hourlyForecast: [{}] }]) {
+    assert.equal(parseForecast(charge), null)
+  }
+})
+
+test('weatherWindow prend les heures restantes du jour, sans celles du lendemain', () => {
+  const fenetre = weatherWindow(journee, 'Travail', aHeure('08:20'))
+  assert.equal(fenetre.hours.length, 4)
+  assert.equal(fenetre.note, null)
+  assert.equal(weatherWindow(journee, 'Travail', aHeure('15:30')).hours.length, 2)
+})
+
+test('weatherWindow garde l’heure en cours', () => {
+  assert.equal(weatherWindow(journee, 'Détente', aHeure('14:40')).hours.length, 3)
+})
+
+test('weatherWindow : la soirée commence à 18 h', () => {
+  const fenetre = weatherWindow(journee, 'Soirée', aHeure('08:20'))
+  assert.deepEqual(fenetre.hours.map((h) => h.temp), [9.1, 7.6])
+  assert.equal(fenetre.note, null)
+})
+
+test('weatherWindow : sans heure de soirée couverte, les heures disponibles servent et c’est dit', () => {
+  const matin = journee.slice(0, 2)
+  const fenetre = weatherWindow(matin, 'Soirée', aHeure('08:20'))
+  assert.equal(fenetre.hours.length, 2)
+  assert.match(fenetre.note, /soirée/)
+})
+
+test('weatherWindow : sans heure restante aujourd’hui, les prochaines servent et c’est dit', () => {
+  const fenetre = weatherWindow(journee.slice(4), 'Travail', aHeure('23:30'))
+  assert.equal(fenetre.hours.length, 1)
+  assert.match(fenetre.note, /prochaines heures/)
+})
+
+test('weatherWindow renvoie null quand la prévision est périmée', () => {
+  assert.equal(weatherWindow(journee, 'Travail', new Date('2026-12-02T10:00:00+01:00')), null)
+  assert.equal(weatherWindow(null, 'Travail', aHeure('08:00')), null)
+})
+
+test('weatherTexts résume la période, les températures, la pluie et le vent', () => {
+  const textes = weatherTexts(weatherWindow(journee, 'Travail', aHeure('08:20')))
+  assert.equal(textes.line, 'De 9 h à 23 h : 6 à 11 °C, ressenti 4 à 9 °C, risque de pluie jusqu’à 65 %, vent jusqu’à 18 km/h.')
+  assert.equal(textes.short, '6 à 11 °C, pluie 65 %')
+  assert.equal(textes.prompt, 'à Angers, de 9 h à 23 h : 6 à 11 °C, ressenti 4 à 9 °C, risque de pluie jusqu’à 65 %, vent jusqu’à 18 km/h')
+})
+
+test('weatherTexts pour une seule heure, avec des valeurs égales et des températures négatives', () => {
+  const textes = weatherTexts(weatherWindow(journee.slice(4), 'Travail', aHeure('23:30')))
+  assert.equal(textes.line, 'À 0 h : -4 °C, ressenti -9 °C, risque de pluie jusqu’à 90 %, vent jusqu’à 60 km/h.')
+})
+
+test('weatherFailure dit quoi faire et ne parle pas d’OmniDash', () => {
+  for (const code of ['needs_reauth', 'server_not_connected', 'not_granted', 'blocked_by_policy', 'tool_error', 'absent', 'inconnu', '__proto__']) {
+    const message = weatherFailure(code)
+    assert.match(message, /météo|AccuWeather/i, code)
+    assert.doesNotMatch(message, /OmniDash/, code)
+  }
+  assert.match(weatherFailure('needs_reauth'), /AccuWeather/)
+})
+
+test('les sept derniers jours comptent les hauts et bas portés', () => {
+  const history = {
+    '2026-12-10': { ids: ['h1', 'b1', 'c1'] },
+    '2026-12-09': { ids: ['h2', 'b1'] },
+    '2026-12-03': { ids: ['h1'] },
+    '2026-12-02': { ids: ['h2'] },
+    '2026-12-11': { ids: ['h2'] }
+  }
+  assert.deepEqual(recentWear(pieces, history, '2026-12-11'), [
+    { nom: 'b1', fois: 2 }, { nom: 'h1', fois: 1 }, { nom: 'h2', fois: 1 }
+  ])
+  assert.deepEqual(recentWear(pieces, null, '2026-12-11'), [])
+})
+
+test('le prompt Travail lève le dress code et demande de varier', () => {
+  const prompt = buildOutfitPrompt(pieces, 'Travail', 'Froid', [{ nom: 'b1', fois: 3 }])
+  assert.match(prompt, /pas de dress code/)
+  assert.match(prompt, /b1 : 3 fois/)
+  const detente = buildOutfitPrompt(pieces, 'Détente', 'Froid')
+  assert.doesNotMatch(detente, /dress code/)
+  assert.doesNotMatch(detente, /Portées ces sept derniers jours/)
 })

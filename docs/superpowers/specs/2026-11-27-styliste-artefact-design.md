@@ -27,7 +27,6 @@ Reprendre le styliste IA du Dressing dans un artefact, pour qu'il utilise l'abon
 
 - Modifier le dressing depuis l'artefact.
 - Photos des vêtements.
-- Météo automatique.
 - Lecture de la liste d'achats ou des finances.
 - Partage de l'artefact : il reste privé.
 - Modifier ou retirer le styliste actuel d'OmniDash.
@@ -87,13 +86,20 @@ Il est privé et utilise trois capacités : `mcp` (le connecteur « Dressing Omn
 
 ### Onglet Tenue
 
-- Choix de l'occasion (travail, sport, soirée, détente, habillé) et de la météo (chaud, pluie, froid).
+- Choix de l'occasion (travail, sport, soirée, détente, habillé). La météo d'Angers se remplit seule (voir « Météo automatique » ci-dessous). Le choix chaud, pluie, froid ne revient que si elle est indisponible.
 - Les chaussures de style « habillé » dans OmniDash, comme les richelieus, ne sont proposées que pour l'occasion « Habillé » : elles font trop pour le quotidien. La page les retire elle-même avant la demande, même s'il n'y a pas d'autre paire. Les autres pièces habillées ne sont pas concernées.
 - Bouton « Proposer une tenue ».
 - Résultat : une carte par pièce avec son nom, sa couleur, son rôle dans la tenue et son lien s'il commence par https, puis une courte explication de l'ensemble.
 - Boutons « Je la porte aujourd'hui » et « Autre proposition ».
 
 Claude répond avec les identifiants des pièces. La page rejette tout identifiant absent du dressing et refait une seule demande si la réponse est invalide. Les noms affichés viennent du dressing, pas du texte de Claude. S'il manque une catégorie, par exemple des chaussures, la tenue le dit.
+
+### Météo automatique (28 novembre)
+
+- Source : le connecteur AccuWeather de claude.ai, outil `widgets-hourly-claude`, qui donne 12 heures au plus. Seul le centre d'Angers est demandé. Capacité `mcp` : ce serveur et cet outil s'ajoutent au connecteur OmniDash.
+- Heures retenues : de maintenant à minuit ; pour une soirée, à partir de 18 h. Si la prévision ne les couvre pas, les heures disponibles servent et la page le dit.
+- La page affiche la période, les températures, le ressenti, le risque de pluie le plus haut et le vent le plus fort. Claude reçoit ce résumé ; l'historique en garde une version courte.
+- Relecture au retour sur la page après une heure. Après un refus ou une connexion à rétablir, seul le bouton « Relire la météo » relance. Après un refus, la prévision déjà lue n'est plus utilisée.
 
 ### Onglet Historique
 

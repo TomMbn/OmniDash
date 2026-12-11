@@ -63,6 +63,88 @@ export function reservedShoesNote(pieces, occasion, missing) {
     : null
 }
 
+// Météo : prévision par heure d'AccuWeather, 12 heures au plus. Seules les
+// heures dont les cinq valeurs sont des nombres sont gardées.
+export function parseForecast(payload) {
+  const liste = payload?.hourlyForecast
+  if (!Array.isArray(liste)) return null
+  const heures = []
+  for (const x of liste) {
+    const heure = {
+      at: Date.parse(x?.date),
+      temp: x?.temperatureValue,
+      feels: x?.realFeelValue,
+      rain: Number.parseInt(x?.extended?.rainProbability, 10),
+      wind: x?.extended?.windValue
+    }
+    if (Object.values(heure).every((v) => typeof v === 'number' && Number.isFinite(v))) heures.push(heure)
+  }
+  return heures.length ? heures : null
+}
+
+const FORMAT_HEURE = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', hour: '2-digit', hourCycle: 'h23' })
+const heureParis = (at) => Number(FORMAT_HEURE.format(new Date(at)))
+const UNE_HEURE = 3600000
+const DEBUT_SOIREE = 18
+
+// Les heures qui comptent pour la tenue : le reste de la journée, et à partir
+// de 18 h pour une soirée. La note dit quand ce n'est pas possible.
+export function weatherWindow(hours, occasion, now) {
+  // L'heure commencée il y a moins d'une heure compte encore.
+  const aVenir = (hours ?? []).filter((x) => x.at > now.getTime() - UNE_HEURE)
+  if (!aVenir.length) return null
+
+  const jour = todayParis(now)
+  const duJour = aVenir.filter((x) => todayParis(new Date(x.at)) === jour)
+  if (!duJour.length) {
+    return { hours: aVenir.slice(0, 3), note: 'La prévision ne couvre plus aujourd’hui : les prochaines heures sont utilisées.' }
+  }
+  if (occasion !== 'Soirée') return { hours: duJour, note: null }
+
+  const soir = duJour.filter((x) => heureParis(x.at) >= DEBUT_SOIREE)
+  if (soir.length) return { hours: soir, note: null }
+  return { hours: duJour, note: 'La prévision ne va pas encore jusqu’à la soirée : les heures disponibles sont utilisées.' }
+}
+
+const intervalle = (valeurs) => {
+  const min = Math.round(Math.min(...valeurs))
+  const max = Math.round(Math.max(...valeurs))
+  return min === max ? `${min} °C` : `${min} à ${max} °C`
+}
+
+export function weatherTexts({ hours }) {
+  const debut = heureParis(hours[0].at)
+  const fin = heureParis(hours[hours.length - 1].at)
+  const periode = hours.length === 1 ? `à ${debut} h` : `de ${debut} h à ${fin} h`
+  const temperatures = intervalle(hours.map((x) => x.temp))
+  const pluie = Math.round(Math.max(...hours.map((x) => x.rain)))
+  const vent = Math.round(Math.max(...hours.map((x) => x.wind)))
+  const detail = `${temperatures}, ressenti ${intervalle(hours.map((x) => x.feels))}, risque de pluie jusqu’à ${pluie} %, vent jusqu’à ${vent} km/h`
+  return {
+    line: `${periode.charAt(0).toUpperCase()}${periode.slice(1)} : ${detail}.`,
+    short: `${temperatures}, pluie ${pluie} %`,
+    prompt: `à Angers, ${periode} : ${detail}`
+  }
+}
+
+const METEO_AJOUTER = 'Météo indisponible : ajoutez ou reconnectez AccuWeather dans les réglages de claude.ai, rubrique Connecteurs.'
+const METEO_AUTORISER = 'Météo non autorisée pour cette page. Autorisez AccuWeather dans le menu Autorisations de l’artefact, ou acceptez la demande en touchant « Relire la météo ».'
+const METEO_PANNES = {
+  needs_reauth: METEO_AJOUTER,
+  server_not_connected: METEO_AJOUTER,
+  server_not_found: METEO_AJOUTER,
+  selection_required: 'Météo indisponible : plusieurs connecteurs AccuWeather existent, choisissez celui à utiliser dans claude.ai.',
+  approval_required: METEO_AUTORISER,
+  consent_required: METEO_AUTORISER,
+  not_in_manifest: METEO_AUTORISER,
+  not_granted: METEO_AUTORISER,
+  blocked_by_policy: 'La météo est bloquée par une règle de votre organisation.'
+}
+
+export function weatherFailure(code) {
+  return Object.hasOwn(METEO_PANNES, code) ? METEO_PANNES[code] : 'La météo ne répond pas pour le moment.'
+}
+
 const refus = (error) => ({ ok: false, error })
 const texteOuVide = (valeur) => (typeof valeur === 'string' ? valeur : '')
 
@@ -203,17 +285,42 @@ function lignesPieces(pieces) {
     .join('\n')
 }
 
-export function buildOutfitPrompt(pieces, occasion, meteo) {
+// Hauts et bas portés les sept jours avant aujourd'hui, du plus porté au moins
+// porté. Seule la veille est bloquée par availableFor : ce relevé sert à varier.
+export function recentWear(pieces, history, today) {
+  if (history === null || typeof history !== 'object') return []
+  const jours = []
+  let jour = today
+  for (let i = 0; i < 7; i++) { jour = previousDay(jour); jours.push(jour) }
+  const parId = new Map(pieces.filter((x) => x.categorie === 'haut' || x.categorie === 'bas').map((x) => [x.id, x]))
+  const compte = new Map()
+  for (const date of jours) {
+    const ids = Array.isArray(history[date]?.ids) ? new Set(history[date].ids) : new Set()
+    for (const id of ids) if (parId.has(id)) compte.set(id, (compte.get(id) ?? 0) + 1)
+  }
+  return [...compte]
+    .map(([id, fois]) => ({ nom: parId.get(id).nom, fois }))
+    .sort((a, b) => b.fois - a.fois || a.nom.localeCompare(b.nom))
+}
+
+const TRAVAIL = 'Travail : pas de dress code. Jeans, pulls zippés, t-shirts et baskets conviennent autant que les chinos et les pulls col rond.'
+
+export function buildOutfitPrompt(pieces, occasion, meteo, recent = []) {
+  const portees = recent.length
+    ? `Portées ces sept derniers jours : ${recent.map((x) => `${x.nom} : ${x.fois} fois`).join(' ; ')}. Varie : préfère les hauts et bas moins portés quand ils conviennent.`
+    : null
   return [
     'Compose une tenue pour aujourd’hui avec les pièces de la liste ci-dessous, et seulement celles-ci.',
     `Occasion : ${occasion}. Météo : ${meteo}.`,
     PROFIL,
+    occasion === 'Travail' ? TRAVAIL : null,
+    portees,
     'Règles : un bas au plus et une paire de chaussures au plus ; plusieurs hauts ou vestes possibles en superposition ; tenue adaptée à l’occasion et à la météo ; chaque identifiant une seule fois.',
     'Réponds uniquement avec un objet JSON, sans texte avant ou après et sans bloc de code, de cette forme :',
     '{"pieces":[{"id":"identifiant de la liste","raison":"rôle de la pièce dans la tenue, en une phrase"}],"resume":"l’ensemble en deux phrases au plus"}',
     'Pièces disponibles, une par ligne :',
     lignesPieces(pieces)
-  ].join('\n')
+  ].filter((ligne) => ligne !== null).join('\n')
 }
 
 const associesMin = (wardrobe) => Math.min(2, wardrobe.length)
