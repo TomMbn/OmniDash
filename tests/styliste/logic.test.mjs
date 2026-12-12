@@ -585,11 +585,11 @@ test('les candidats suivent les quatre groupes et le cas du sport', () => {
   const tous = [f('a', ['Soirée'], ['ete']), f('b', ['Travail'], ['hiver']), f('c', ['Travail'], ['ete']), f('d', [], [])]
   assert.deepEqual(perfumeCandidates(tous, 'Travail', 'hiver'), { etat: 'choix', candidats: [tous[1]], ecart: null })
   const r2 = perfumeCandidates(tous, 'Soirée', 'hiver')
-  assert.deepEqual(r2.candidats, [tous[0]]); assert.match(r2.ecart, /L’hiver n’est pas coché/)
+  assert.deepEqual(r2.candidats, [tous[0]]); assert.match(r2.ecart, /^Attention : il convient à l’occasion, mais pas vraiment à l’hiver/)
   const r3 = perfumeCandidates(tous, 'Habillé', 'ete')
-  assert.deepEqual(r3.candidats, [tous[0], tous[2]]); assert.match(r3.ecart, /occasion n’est pas cochée/)
+  assert.deepEqual(r3.candidats, [tous[0], tous[2]]); assert.match(r3.ecart, /pas vraiment à l’occasion/)
   const r4 = perfumeCandidates(tous, 'Habillé', 'printemps')
-  assert.equal(r4.candidats.length, 4); assert.match(r4.ecart, /Ni la saison ni l’occasion/)
+  assert.equal(r4.candidats.length, 4); assert.match(r4.ecart, /ni pour cette occasion ni pour la saison/)
   assert.equal(perfumeCandidates(tous, 'Sport', 'hiver').etat, 'sport')
   assert.equal(perfumeCandidates([f('s', ['Sport'], [])], 'Sport', 'hiver').etat, 'choix')
   assert.equal(perfumeCandidates([], 'Travail', 'hiver').etat, 'aucun')
@@ -620,4 +620,10 @@ test('le parfum porté entre dans l’historique, les anciennes entrées restent
   assert.ok(!('parfum' in entreeTenue(result, 'Travail', 'Froid')))
   const h = lireHistorique([{ id: '2026-12-01', data: { ids: ['h1'], noms: ['H1'] } }])
   assert.equal(h['2026-12-01'].parfum, '')
+})
+
+test('la demande de tenue prévoit les accessoires', () => {
+  const prompt = buildOutfitPrompt(pieces, 'Travail', 'Froid')
+  assert.match(prompt, /montre se porte avec toutes les tenues, sauf au sport/)
+  assert.match(prompt, /Écharpe, bonnet et gants seulement s’il fait froid/)
 })

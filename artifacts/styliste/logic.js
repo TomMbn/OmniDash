@@ -328,6 +328,7 @@ export function buildOutfitPrompt(pieces, occasion, meteo, recent = [], parfums 
     PROFIL,
     portees,
     'Règles : un bas au plus et une paire de chaussures au plus ; plusieurs hauts ou vestes possibles en superposition ; tenue adaptée à l’occasion et à la météo ; chaque identifiant une seule fois.',
+    'Accessoires : ajoute ceux de la liste qui conviennent. Une montre se porte avec toutes les tenues, sauf au sport. Écharpe, bonnet et gants seulement s’il fait froid, venteux ou pluvieux.',
     avecParfum ? 'Parfum : choisis aussi un seul parfum dans la liste des parfums, selon l’occasion, la météo et la tenue. Ne donne aucun conseil de dosage ni de zone.' : null,
     'Réponds uniquement avec un objet JSON, sans texte avant ou après et sans bloc de code, de cette forme :',
     avecParfum
@@ -455,14 +456,12 @@ const FORMAT_MOIS = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris',
 const SAISON_DU_MOIS = ['hiver', 'hiver', 'printemps', 'printemps', 'printemps', 'ete', 'ete', 'ete', 'automne', 'automne', 'automne', 'hiver']
 export const saisonParis = (now) => SAISON_DU_MOIS[Number(FORMAT_MOIS.format(now)) - 1]
 
-const SAISON_ABSENTE = {
-  printemps: 'Le printemps n’est pas coché sur sa fiche.',
-  ete: 'L’été n’est pas coché sur sa fiche.',
-  automne: 'L’automne n’est pas coché sur sa fiche.',
-  hiver: 'L’hiver n’est pas coché sur sa fiche.'
-}
-const OCCASION_ABSENTE = 'Cette occasion n’est pas cochée sur sa fiche.'
-const RIEN_COCHE = 'Ni la saison ni l’occasion ne sont cochées sur sa fiche.'
+// Avertissements affichés en évidence quand le parfum ne colle pas à tout.
+const NOM_SAISON = { printemps: 'au printemps', ete: 'à l’été', automne: 'à l’automne', hiver: 'à l’hiver' }
+const saisonAbsente = (saison) =>
+  `Attention : il convient à l’occasion, mais pas vraiment ${NOM_SAISON[saison] ?? 'à la saison'} : aucun de tes parfums notés pour cette occasion n’a la saison cochée.`
+const OCCASION_ABSENTE = 'Attention : il convient à la saison, mais pas vraiment à l’occasion : aucun de tes parfums n’est noté pour elle.'
+const RIEN_COCHE = 'Attention : aucun de tes parfums n’est noté ni pour cette occasion ni pour la saison.'
 
 const sources = (valeur) =>
   (Array.isArray(valeur) ? valeur : [])
@@ -501,7 +500,7 @@ export function perfumeCandidates(parfums, occasion, saison) {
   const pourSaison = (liste) => liste.filter((x) => x.saisons.includes(saison))
   const choix = (candidats, ecart) => ({ etat: 'choix', candidats, ecart })
   if (pourSaison(pourOccasion).length) return choix(pourSaison(pourOccasion), null)
-  if (pourOccasion.length) return choix(pourOccasion, SAISON_ABSENTE[saison] ?? null)
+  if (pourOccasion.length) return choix(pourOccasion, saisonAbsente(saison))
   if (occasion === 'Sport') return { etat: 'sport', candidats: [], ecart: null }
   if (pourSaison(parfums).length) return choix(pourSaison(parfums), OCCASION_ABSENTE)
   return choix(parfums, RIEN_COCHE)
