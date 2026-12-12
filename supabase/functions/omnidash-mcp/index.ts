@@ -10,12 +10,13 @@
 // La lecture se fait avec le jeton de l'utilisateur, sous les règles de
 // sécurité par ligne. La clé secrète n'est jamais utilisée.
 //
-// Ne rien journaliser du dressing ni des jetons.
+// Ne rien journaliser du dressing, des parfums ni des jetons.
 
 import { createMcpHandler, McpServer } from 'npm:@modelcontextprotocol/server@2.4.0'
 import { pipeline } from 'npm:@supabase/middleware@1.0.0'
 import { withOAuthProtectedResource, withSupabase } from 'npm:@supabase/server@1.9.2'
 
+import { toPerfume } from './perfume.js'
 import { toPiece } from './piece.js'
 
 Deno.serve(
@@ -42,6 +43,25 @@ Deno.serve(
             // Le message d'un outil en échec part chez le client : rien de la base.
             if (error) throw new Error('Lecture du dressing impossible.')
             return { content: [{ type: 'text' as const, text: JSON.stringify({ pieces: data.map(toPiece) }) }] }
+          }
+        )
+
+        server.registerTool(
+          'lire_parfums',
+          {
+            title: 'Lire les parfums possédés',
+            description: "Liste les parfums possédés de l'utilisateur connecté, sans les parfums repérés.",
+            annotations: { readOnlyHint: true }
+          },
+          async () => {
+            const { data, error } = await supabase
+              .from('perfumes')
+              .select('id, name, brand, seasons, occasions, sprays, zones, tip, sources, position')
+              .eq('user_id', userClaims!.id)
+              .eq('status', 'possede')
+              .order('position', { ascending: true })
+            if (error) throw new Error('Lecture des parfums impossible.')
+            return { content: [{ type: 'text' as const, text: JSON.stringify({ parfums: data.map(toPerfume) }) }] }
           }
         )
 

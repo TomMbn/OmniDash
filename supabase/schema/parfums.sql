@@ -44,10 +44,25 @@ create policy "Users manage their own perfumes"
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
--- Un jeton OAuth (mention client_id) n'a aucun accès. Même règle que dans dressing_mcp.sql.
+-- Un jeton OAuth (mention client_id) ne lit que les parfums possédés et n'écrit rien.
+-- Mêmes règles que dans dressing_mcp.sql : relancer l'un ne défait pas l'autre.
 drop policy if exists oauth_interdit on public.perfumes;
-create policy oauth_interdit on public.perfumes as restrictive for all to authenticated
+
+drop policy if exists oauth_possedes_seuls on public.perfumes;
+create policy oauth_possedes_seuls on public.perfumes as restrictive for select to authenticated
+  using ((auth.jwt() ->> 'client_id') is null or status = 'possede');
+
+drop policy if exists oauth_sans_ajout on public.perfumes;
+create policy oauth_sans_ajout on public.perfumes as restrictive for insert to authenticated
+  with check ((auth.jwt() ->> 'client_id') is null);
+
+drop policy if exists oauth_sans_modif on public.perfumes;
+create policy oauth_sans_modif on public.perfumes as restrictive for update to authenticated
   using ((auth.jwt() ->> 'client_id') is null) with check ((auth.jwt() ->> 'client_id') is null);
+
+drop policy if exists oauth_sans_suppression on public.perfumes;
+create policy oauth_sans_suppression on public.perfumes as restrictive for delete to authenticated
+  using ((auth.jwt() ->> 'client_id') is null);
 
 -- Droits d'accès par l'API : ils ne sont plus accordés d'office aux nouvelles tables.
 revoke all on table public.perfumes from anon;

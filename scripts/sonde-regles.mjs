@@ -26,6 +26,14 @@ export function verdictDressing(status, body, sub) {
   return body.every((ligne) => ligne?.user_id === sub) ? 'ok' : 'echec'
 }
 
+// Parfums : le jeton ne doit lire que des flacons possédés de son propre compte.
+// Une liste vide ne prouve rien, mais n'est pas un échec.
+export function verdictParfums(status, body, sub) {
+  if (status !== 200 || !Array.isArray(body)) return 'echec'
+  if (typeof sub !== 'string' || !sub) return 'echec'
+  return body.every((ligne) => ligne?.user_id === sub && ligne?.status === 'possede') ? 'ok' : 'echec'
+}
+
 export const codeServeur = (body) =>
   [body?.error_code, body?.error].find((v) => typeof v === 'string' && /^[a-z_]{1,60}$/.test(v))
 

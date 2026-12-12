@@ -102,6 +102,7 @@ test('bloc de code accepté', () => {
       ok: true,
       cards: [{ piece: pieces[0], raison: 'x' }],
       resume: 'z',
+      parfumBrut: null,
       missing: ['bas', 'chaussures']
     })
   }
@@ -350,8 +351,8 @@ test('historique lu depuis la base', () => {
     { id: '2026-11-24', data: null }
   ])
   assert.deepEqual(h, {
-    '2026-11-26': { ids: ['h1'], noms: ['H1'], occasion: 'Travail', meteo: 'Froid', resume: 'ok' },
-    '2026-11-27': { ids: ['b1'], noms: [], occasion: '', meteo: '', resume: '' }
+    '2026-11-26': { ids: ['h1'], noms: ['H1'], occasion: 'Travail', meteo: 'Froid', resume: 'ok', parfum: '' },
+    '2026-11-27': { ids: ['b1'], noms: [], occasion: '', meteo: '', resume: '', parfum: '' }
   })
   assert.deepEqual(historyRows(h).map((x) => x.date), ['2026-11-27', '2026-11-26'])
   assert.deepEqual(historyFromDocs(null), {})
@@ -537,4 +538,86 @@ test('le prompt Travail lève le dress code et demande de varier', () => {
   const detente = buildOutfitPrompt(pieces, 'Détente', 'Froid')
   assert.doesNotMatch(detente, /dress code/)
   assert.doesNotMatch(detente, /Portées ces sept derniers jours/)
+})
+
+import { OCCASIONS, libelleOccasion } from '../../artifacts/styliste/logic.js'
+
+test('chaque occasion a un libellé et une explication, Travail couvre les cours', () => {
+  assert.deepEqual(OCCASIONS.map((o) => o.valeur), ['Travail', 'Sport', 'Soirée', 'Détente', 'Habillé'])
+  for (const o of OCCASIONS) assert.ok(o.libelle && o.aide)
+  assert.equal(libelleOccasion('Travail'), 'Travail ou cours')
+  assert.equal(libelleOccasion('Inconnue'), 'Inconnue')
+})
+
+test('la demande de tenue explique l’occasion choisie', () => {
+  const travail = buildOutfitPrompt(pieces, 'Travail', 'Froid')
+  assert.match(travail, /Occasion : Travail ou cours\./)
+  assert.match(travail, /pas de dress code/i)
+  const detente = buildOutfitPrompt(pieces, 'Détente', 'Froid')
+  assert.match(detente, /coiffeur, shopping/)
+  assert.ok(!detente.includes('dress code'))
+})
+
+import { saisonParis, normalizePerfumes, perfumeCandidates, choosePerfume, makeEntry as entreeTenue, historyFromDocs as lireHistorique } from '../../artifacts/styliste/logic.js'
+
+const f = (id, occasions, saisons) => ({ id, nom: id, marque: '', occasions, saisons, vaporisations: '', zones: '', conseil: '', sources: [] })
+
+test('la saison suit le mois à Paris', () => {
+  assert.equal(saisonParis(new Date('2026-02-28T22:30:00Z')), 'hiver')
+  assert.equal(saisonParis(new Date('2026-02-28T23:30:00Z')), 'printemps')
+  assert.equal(saisonParis(new Date('2026-06-01T12:00:00Z')), 'ete')
+  assert.equal(saisonParis(new Date('2026-09-01T12:00:00Z')), 'automne')
+  assert.equal(saisonParis(new Date('2026-12-12T12:00:00Z')), 'hiver')
+})
+
+test('les parfums reçus ne gardent que les champs prévus', () => {
+  assert.equal(normalizePerfumes({}), null)
+  const [p] = normalizePerfumes({ parfums: [
+    { id: 'a', nom: 'Y', marque: 'YSL', saisons: ['hiver', 2], occasions: ['Soirée'], prix: 90, sources: [{ url: 'http://x' }, { label: 'P', url: 'https://p.fr' }] },
+    { id: 'a', nom: 'doublon' }, { nom: 'sans id' }
+  ] })
+  assert.deepEqual(p.saisons, ['hiver'])
+  assert.deepEqual(p.sources, [{ label: 'P', url: 'https://p.fr' }])
+  assert.ok(!('prix' in p))
+})
+
+test('les candidats suivent les quatre groupes et le cas du sport', () => {
+  const tous = [f('a', ['Soirée'], ['ete']), f('b', ['Travail'], ['hiver']), f('c', ['Travail'], ['ete']), f('d', [], [])]
+  assert.deepEqual(perfumeCandidates(tous, 'Travail', 'hiver'), { etat: 'choix', candidats: [tous[1]], ecart: null })
+  const r2 = perfumeCandidates(tous, 'Soirée', 'hiver')
+  assert.deepEqual(r2.candidats, [tous[0]]); assert.match(r2.ecart, /L’hiver n’est pas coché/)
+  const r3 = perfumeCandidates(tous, 'Habillé', 'ete')
+  assert.deepEqual(r3.candidats, [tous[0], tous[2]]); assert.match(r3.ecart, /occasion n’est pas cochée/)
+  const r4 = perfumeCandidates(tous, 'Habillé', 'printemps')
+  assert.equal(r4.candidats.length, 4); assert.match(r4.ecart, /Ni la saison ni l’occasion/)
+  assert.equal(perfumeCandidates(tous, 'Sport', 'hiver').etat, 'sport')
+  assert.equal(perfumeCandidates([f('s', ['Sport'], [])], 'Sport', 'hiver').etat, 'choix')
+  assert.equal(perfumeCandidates([], 'Travail', 'hiver').etat, 'aucun')
+})
+
+test('le parfum choisi par Claude n’est gardé que s’il est candidat', () => {
+  const c = [f('a', [], []), f('b', [], [])]
+  assert.deepEqual(choosePerfume(c, { id: 'b', raison: 'Frais.' }), { parfum: c[1], raison: 'Frais.' })
+  assert.deepEqual(choosePerfume(c, { id: 'z', raison: 'x' }), { parfum: c[0], raison: null })
+  assert.deepEqual(choosePerfume(c, null), { parfum: c[0], raison: null })
+  assert.deepEqual(choosePerfume([c[1]], { id: 'a', raison: 'x' }), { parfum: c[1], raison: null })
+  assert.equal(choosePerfume([], null), null)
+})
+
+test('la demande ne parle de parfum qu’avec plusieurs candidats, sans dosage', () => {
+  const sans = buildOutfitPrompt(pieces, 'Travail', 'Froid', [], [f('a', [], [])])
+  assert.ok(!sans.includes('"parfum"'))
+  const avec = buildOutfitPrompt(pieces, 'Travail', 'Froid', [], [f('a', ['Travail'], ['hiver']), f('b', [], [])])
+  assert.match(avec, /"parfum":\{"id"/)
+  assert.match(avec, /aucun conseil de dosage ni de zone/)
+  assert.ok(avec.includes('"id":"b"'))
+  assert.ok(!avec.includes('vaporisations'))
+})
+
+test('le parfum porté entre dans l’historique, les anciennes entrées restent lisibles', () => {
+  const result = { cards: [{ piece: { id: 'h1', nom: 'H1' } }], resume: 'ok' }
+  assert.equal(entreeTenue(result, 'Travail', 'Froid', 'Y').parfum, 'Y')
+  assert.ok(!('parfum' in entreeTenue(result, 'Travail', 'Froid')))
+  const h = lireHistorique([{ id: '2026-12-01', data: { ids: ['h1'], noms: ['H1'] } }])
+  assert.equal(h['2026-12-01'].parfum, '')
 })

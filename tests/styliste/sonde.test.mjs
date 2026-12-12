@@ -79,3 +79,15 @@ test('tout autre retour du rafraîchissement échoue', () => {
     assert.deepEqual(verdictRafraichissement(200, body), inattendu)
   }
 })
+
+import { verdictParfums } from '../../scripts/sonde-regles.mjs'
+
+test('la sonde n’accepte que des parfums possédés du compte du jeton', () => {
+  const moi = 'u1'
+  assert.equal(verdictParfums(200, [{ user_id: 'u1', status: 'possede' }], moi), 'ok')
+  assert.equal(verdictParfums(200, [], moi), 'ok')
+  assert.equal(verdictParfums(200, [{ user_id: 'u1', status: 'repere' }], moi), 'echec')
+  assert.equal(verdictParfums(200, [{ user_id: 'u2', status: 'possede' }], moi), 'echec')
+  assert.equal(verdictParfums(403, null, moi), 'echec')
+  assert.equal(verdictParfums(200, [{ user_id: 'u1', status: 'possede' }], null), 'echec')
+})

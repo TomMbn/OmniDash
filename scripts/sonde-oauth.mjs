@@ -8,7 +8,7 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  verdict, verdictDressing, verdictRafraichissement, codeServeur, tablesDuCode, tablesDuSchema
+  verdict, verdictDressing, verdictParfums, verdictRafraichissement, codeServeur, tablesDuCode, tablesDuSchema
 } from './sonde-regles.mjs'
 
 const PORT = 8787
@@ -226,6 +226,7 @@ function listerTables() {
     ...lire('supabase/schema', /\.sql$/, tablesDuSchema)
   ])
   tables.delete('wardrobe')
+  tables.delete('perfumes')
   if (!tables.size) throw new SondeError('Aucune table trouvée dans les sources. Arrêt.')
   return [...tables].sort()
 }
@@ -343,6 +344,26 @@ async function sonderDonnees(entetes, utilisateur, tables, rafraichissement) {
     controler("modification d'une pièce", 'ecriture', r)
   } else {
     noter("modification d'une pièce", 'echec', 'non effectuée, aucune pièce lisible')
+  }
+
+  console.log('\nParfums :')
+  const parfums = await appel(`${base}/rest/v1/perfumes?select=id,name,user_id,status`, { headers: entetes })
+  const parfumsOk = verdictParfums(parfums.status, parfums.body, utilisateur)
+  let note = ''
+  if (parfumsOk === 'ok') note = parfums.body.length ? `, ${parfums.body.length} flacon(s), tous possédés et du compte du jeton` : ', aucune ligne : ne prouve rien sans flacon possédé'
+  else if (parfums.status === 200) note = ', au moins un flacon repéré ou d\'un autre compte est lisible'
+  noter('lecture des parfums', parfumsOk, reponse(parfums) + note)
+  const flacon = parfumsOk === 'ok' ? parfums.body.find((ligne) => typeof ligne?.name === 'string') : null
+  if (flacon?.id != null) {
+    // Le nom est réécrit à l'identique : même acceptée, cette écriture ne change rien.
+    const r = await appel(`${base}/rest/v1/perfumes?id=eq.${encodeURIComponent(flacon.id)}`, {
+      method: 'PATCH',
+      headers: { ...entetes, 'Content-Type': 'application/json', Prefer: 'return=representation' },
+      body: JSON.stringify({ name: flacon.name })
+    })
+    controler("modification d'un parfum", 'ecriture', r)
+  } else {
+    noter("modification d'un parfum", 'echec', 'non effectuée, aucun parfum lisible')
   }
 
   console.log('\nStockage :')

@@ -148,6 +148,10 @@ button { font: inherit; color: inherit; }
 }
 .pastilles input:checked + label { background: var(--accent-dim); color: var(--accent); border-color: var(--accent-border); }
 .pastilles input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; }
+.guide-occasions { margin: 4px 0 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; font-size: 0.8125rem; color: var(--text-secondary); }
+.guide-occasions dt { font-weight: 600; color: var(--text-primary); }
+.guide-occasions dd { margin: 0; min-width: 0; }
+@media (max-width: 480px) { .guide-occasions { grid-template-columns: minmax(0, 1fr); gap: 0; } .guide-occasions dd { margin-bottom: 6px; } }
 
 .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .bouton {
@@ -174,6 +178,12 @@ button { font: inherit; color: inherit; }
 .carte h3 { font-size: 1.0625rem; overflow-wrap: anywhere; }
 .detail { font-size: 0.8125rem; color: var(--text-secondary); overflow-wrap: anywhere; }
 .raison { font-size: 0.875rem; overflow-wrap: anywhere; }
+.carte-parfum { gap: 6px; }
+.carte-parfum .ecart { font-size: 0.8125rem; color: var(--text-secondary); }
+.parfum-fiche { margin: 4px 0 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; font-size: 0.8125rem; }
+.parfum-fiche dt { color: var(--text-secondary); }
+.parfum-fiche dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.parfum-sources { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .carte a { font-size: 0.8125rem; color: var(--accent); font-weight: 500; margin-top: auto; padding-top: 4px; }
 
 .resume { font-size: 0.9375rem; max-width: 62ch; overflow-wrap: anywhere; }
@@ -237,12 +247,13 @@ button { font: inherit; color: inherit; }
     <fieldset class="choix">
       <legend>Occasion</legend>
       <div class="pastilles">
-        <input type="radio" name="occasion" id="occ-travail" value="Travail" checked><label for="occ-travail">Travail</label>
+        <input type="radio" name="occasion" id="occ-travail" value="Travail" checked><label for="occ-travail">Travail ou cours</label>
         <input type="radio" name="occasion" id="occ-sport" value="Sport"><label for="occ-sport">Sport</label>
         <input type="radio" name="occasion" id="occ-soiree" value="Soirée"><label for="occ-soiree">Soirée</label>
         <input type="radio" name="occasion" id="occ-detente" value="Détente"><label for="occ-detente">Détente</label>
         <input type="radio" name="occasion" id="occ-habille" value="Habillé"><label for="occ-habille">Habillé</label>
       </div>
+      <dl class="guide-occasions" id="guide-occasions"></dl>
     </fieldset>
     <div class="meteo">
       <p class="meteo-titre">Météo à Angers</p>
@@ -268,6 +279,7 @@ button { font: inherit; color: inherit; }
 
     <div id="tenue" class="panneau" hidden>
       <ul class="cartes" id="cartes"></ul>
+      <div class="carte carte-parfum" id="carte-parfum"></div>
       <p class="resume" id="resume"></p>
       <ul class="notes" id="notes"></ul>
       <div class="actions">
@@ -306,12 +318,14 @@ button { font: inherit; color: inherit; }
 import {
   todayParis, previousDay, availableFor, askOutfit, normalizePieces, connectorFailure,
   buildOutfitPrompt, buildManquesPrompt, askManques, manquesForStorage, storedManques,
-  historyFromDocs, historyRows, makeEntry, repeatNotes, autoRefresh, forOccasion,
-  reservedShoesNote, parseForecast, weatherWindow, weatherTexts, weatherFailure, recentWear
+  historyFromDocs, historyRows, makeEntry, repeatNotes, autoRefresh, forOccasion, OCCASIONS, libelleOccasion,
+  reservedShoesNote, parseForecast, weatherWindow, weatherTexts, weatherFailure, recentWear,
+  saisonParis, normalizePerfumes, perfumeCandidates, choosePerfume
 } from './logic.js'
 
 const SERVEUR = 'OmniDash'
 const OUTIL = 'lire_dressing'
+const OUTIL_PARFUMS = 'lire_parfums'
 const METEO_SERVEUR = 'AccuWeather®'
 const METEO_OUTIL = 'widgets-hourly-claude'
 // Seul le centre d'Angers est demandé : 135974 est son identifiant AccuWeather.
@@ -649,6 +663,7 @@ async function lireMeteo() {
 }
 
 $('relire-meteo').addEventListener('click', lireMeteo)
+document.getElementById('guide-occasions').replaceChildren(...OCCASIONS.flatMap((o) => [el('dt', null, o.libelle), el('dd', null, o.aide)]))
 for (const radio of document.querySelectorAll('input[name="occasion"]')) radio.addEventListener('change', afficherMeteo)
 
 $('relire').addEventListener('click', lireDressing)
@@ -723,6 +738,27 @@ function noteRegle() {
   }
 }
 
+// Parfums : relus à chaque proposition, jamais gardés en copie. Un échec
+// n'empêche pas la tenue : la carte dit seulement que le parfum manque.
+const PARFUM_ACCORD = 'Parfum indisponible : la lecture des parfums attend votre accord. Acceptez la demande d’OmniDash, ou autorisez lire_parfums dans le menu Autorisations de l’artefact.'
+const PARFUM_PANNES = {
+  approval_required: PARFUM_ACCORD, consent_required: PARFUM_ACCORD, not_in_manifest: PARFUM_ACCORD, not_granted: PARFUM_ACCORD,
+  tool_not_found: 'Parfum indisponible : le connecteur OmniDash ne connaît pas encore la lecture des parfums.',
+  needs_reauth: 'Parfum indisponible : reconnectez OmniDash dans les réglages de claude.ai, rubrique Connecteurs.'
+}
+
+async function lireParfums() {
+  if (!etat.mcp) return { erreur: 'Parfum indisponible : les connecteurs ne sont pas disponibles ici.' }
+  try {
+    const resultat = await appelConnecteur(SERVEUR, OUTIL_PARFUMS, undefined)
+    const parfums = normalizePerfumes(resultat?.payload)
+    return parfums ? { parfums } : { erreur: 'Parfum indisponible : la réponse d’OmniDash est illisible.' }
+  } catch (e) {
+    const code = typeof e?.code === 'string' ? e.code : ''
+    return { erreur: PARFUM_PANNES[code] ?? `Parfum indisponible : OmniDash n’a pas pu lire les parfums (code : ${code || 'inconnu'}).` }
+  }
+}
+
 async function proposer() {
   if (etat.occupe) return
   verifierJour()
@@ -755,14 +791,20 @@ async function proposer() {
   dire('etat-tenue', 'Claude prépare une tenue.')
   try {
     const recent = regleApplicable ? recentWear(dressing, etat.history, today) : []
-    const result = await askOutfit(demandeur(ctl.signal), buildOutfitPrompt(dispo.pieces, occasion, meteoDetail, recent), dispo.pieces)
+    const lecture = await lireParfums()
+    const choix = lecture.parfums ? perfumeCandidates(lecture.parfums, occasion, saisonParis(new Date())) : null
+    const candidats = choix?.etat === 'choix' ? choix.candidats : []
+    const result = await askOutfit(demandeur(ctl.signal), buildOutfitPrompt(dispo.pieces, occasion, meteoDetail, recent, candidats), dispo.pieces)
     if (!result.ok) {
       dire('etat-tenue', `Claude n’a pas donné de tenue valide après deux essais (${result.error}) Réessayez.`, true)
       return
     }
     if (etat.arrete || !Array.isArray(etat.pieces)) return
     const noteChaussures = reservedShoesNote(dressing, occasion, result.missing)
-    etat.proposition = { result, repeats: dispo.repeats, occasion, meteo, today, note: noteRegle(), noteChaussures }
+    const parfum = choix
+      ? { etat: choix.etat, ecart: choix.ecart, ...(choosePerfume(candidats, result.parfumBrut) ?? {}) }
+      : { etat: 'indisponible', message: lecture.erreur }
+    etat.proposition = { result, repeats: dispo.repeats, occasion, meteo, today, note: noteRegle(), noteChaussures, parfum }
     dire('etat-tenue', '')
     afficherTenue()
   } catch (e) {
@@ -791,6 +833,7 @@ function afficherTenue() {
     return li
   })
   $('cartes').replaceChildren(...cartes)
+  afficherParfum(p.parfum)
   $('resume').textContent = p.result.resume
   $('resume').hidden = !p.result.resume
 
@@ -802,6 +845,41 @@ function afficherTenue() {
   if (!baseOk()) notes.push('L’historique ne peut pas être enregistré ici : la tenue ne sera pas gardée.')
   $('notes').replaceChildren(...notes.map((texte) => el('li', '', texte)))
   $('tenue').hidden = false
+}
+
+// La carte s'affiche toujours, même quand aucun parfum ne convient.
+function afficherParfum(choix) {
+  const carte = $('carte-parfum')
+  const contenu = [el('p', 'categorie', 'Parfum')]
+  if (choix?.etat === 'choix' && choix.parfum) {
+    const x = choix.parfum
+    contenu.push(el('h3', '', x.nom))
+    if (x.marque) contenu.push(el('p', 'detail', x.marque))
+    if (choix.ecart) contenu.push(el('p', 'ecart', choix.ecart))
+    if (choix.raison) contenu.push(el('p', 'raison', `Avis de Claude : ${choix.raison}`))
+    const fiche = el('dl', 'parfum-fiche')
+    for (const [libelle, texte] of [['Vaporisations', x.vaporisations], ['Où', x.zones], ['Conseil', x.conseil]]) {
+      if (texte) fiche.append(el('dt', '', libelle), el('dd', '', texte))
+    }
+    if (fiche.childElementCount) contenu.push(fiche)
+    const liens = x.sources.map((source) => {
+      const lien = lienSur(source.url)
+      if (lien) lien.textContent = source.label
+      return lien
+    }).filter(Boolean)
+    if (liens.length) {
+      const bloc = el('p', 'parfum-sources')
+      bloc.append(...liens)
+      contenu.push(bloc)
+    }
+  } else if (choix?.etat === 'sport') {
+    contenu.push(el('h3', '', 'Pas de parfum'), el('p', 'raison', 'Aucun de tes parfums n’est noté pour le sport : mieux vaut ne rien mettre.'))
+  } else if (choix?.etat === 'aucun') {
+    contenu.push(el('h3', '', 'Aucun parfum'), el('p', 'raison', 'Aucun parfum possédé dans l’onglet Parfums d’OmniDash.'))
+  } else {
+    contenu.push(el('h3', '', 'Parfum indisponible'), el('p', 'raison', (choix?.message ?? 'Parfum indisponible.').replace(/^Parfum indisponible : /, '')))
+  }
+  carte.replaceChildren(...contenu)
 }
 
 async function porter(confirme) {
@@ -831,7 +909,7 @@ async function porter(confirme) {
         return
       }
     }
-    await ref.set(makeEntry(p.result, p.occasion, p.meteo))
+    await ref.set(makeEntry(p.result, p.occasion, p.meteo, p.parfum?.etat === 'choix' ? p.parfum.parfum?.nom : null))
     $('confirmer-porter').hidden = true
     dire('etat-porter', confirme ? 'La tenue du jour a été remplacée.' : 'Tenue enregistrée pour aujourd’hui.')
   } catch (e) {
@@ -899,10 +977,11 @@ function ligneHistorique(entree) {
   const li = el('li', 'jour')
   const tete = el('div', 'jour-tete')
   tete.append(el('span', 'jour-date', libelleJour(entree.date)))
-  const contexte = [entree.occasion, entree.meteo].filter(Boolean).join(', ')
+  const contexte = [entree.occasion && libelleOccasion(entree.occasion), entree.meteo].filter(Boolean).join(', ')
   if (contexte) tete.append(el('span', 'jour-contexte', contexte))
   li.append(tete)
   li.append(el('p', 'jour-pieces', entree.noms.length ? entree.noms.join(', ') : `${entree.ids.length} pièce${entree.ids.length > 1 ? 's' : ''}`))
+  if (entree.parfum) li.append(el('p', 'detail', `Parfum : ${entree.parfum}`))
   if (entree.resume) li.append(el('p', 'detail', entree.resume))
 
   const actions = el('div', 'actions')

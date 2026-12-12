@@ -10,8 +10,9 @@ begin
     select schemaname, tablename, policyname from pg_policies
      where permissive = 'RESTRICTIVE'
        and ((schemaname = 'public' and tablename <> 'wardrobe' and policyname = 'oauth_interdit')
-         or (schemaname = 'public' and tablename = 'wardrobe'
+         or (schemaname = 'public' and tablename in ('wardrobe', 'perfumes')
            and policyname in ('oauth_sans_ajout', 'oauth_sans_modif', 'oauth_sans_suppression'))
+         or (schemaname = 'public' and tablename = 'perfumes' and policyname = 'oauth_possedes_seuls')
          or (schemaname = 'storage' and tablename in ('objects', 'buckets') and policyname = 'oauth_interdit'))
   loop
     execute format('drop policy %I on %I.%I', r.policyname, r.schemaname, r.tablename);
@@ -24,5 +25,5 @@ select 'Retrait exécuté' as constat,
   from pg_policies
  where permissive = 'RESTRICTIVE'
    and ((schemaname = 'public' and policyname in
-          ('oauth_interdit', 'oauth_sans_ajout', 'oauth_sans_modif', 'oauth_sans_suppression'))
+          ('oauth_interdit', 'oauth_possedes_seuls', 'oauth_sans_ajout', 'oauth_sans_modif', 'oauth_sans_suppression'))
      or (schemaname = 'storage' and tablename in ('objects', 'buckets') and policyname = 'oauth_interdit'));

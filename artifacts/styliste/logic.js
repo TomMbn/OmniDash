@@ -184,6 +184,7 @@ export function parseOutfit(text, allowed) {
     ok: true,
     cards,
     resume: texteOuVide(reponse.resume),
+    parfumBrut: reponse.parfum ?? null,
     missing: ['haut', 'bas', 'chaussures'].filter((categorie) => nombre(categorie) === 0)
   }
 }
@@ -303,23 +304,39 @@ export function recentWear(pieces, history, today) {
     .sort((a, b) => b.fois - a.fois || a.nom.localeCompare(b.nom))
 }
 
-const TRAVAIL = 'Travail : pas de dress code. Jeans, pulls zippés, t-shirts et baskets conviennent autant que les chinos et les pulls col rond.'
+// Une ligne par occasion : affichée sous les boutons et donnée à Claude.
+export const OCCASIONS = [
+  { valeur: 'Travail', libelle: 'Travail ou cours', aide: 'Bureau, stage ou journée de cours, pas de dress code : jeans, pulls zippés, t-shirts et baskets conviennent autant que les chinos et les pulls col rond.' },
+  { valeur: 'Sport', libelle: 'Sport', aide: 'Salle, course ou cardio.' },
+  { valeur: 'Soirée', libelle: 'Soirée', aide: 'Dîner, bar ou sortie entre amis après 18 h.' },
+  { valeur: 'Détente', libelle: 'Détente', aide: 'Journée libre en ville ou chez toi : courses, coiffeur, shopping, café, balade, visite à la famille.' },
+  { valeur: 'Habillé', libelle: 'Habillé', aide: 'Mariage, entretien, cérémonie ou restaurant chic. Seule occasion où les chaussures habillées sont proposées.' }
+]
 
-export function buildOutfitPrompt(pieces, occasion, meteo, recent = []) {
+export const libelleOccasion = (valeur) => OCCASIONS.find((o) => o.valeur === valeur)?.libelle ?? valeur
+const aideOccasion = (valeur) => OCCASIONS.find((o) => o.valeur === valeur)?.aide ?? null
+
+export function buildOutfitPrompt(pieces, occasion, meteo, recent = [], parfums = []) {
+  const avecParfum = parfums.length > 1
   const portees = recent.length
     ? `Portées ces sept derniers jours : ${recent.map((x) => `${x.nom} : ${x.fois} fois`).join(' ; ')}. Varie : préfère les hauts et bas moins portés quand ils conviennent.`
     : null
   return [
     'Compose une tenue pour aujourd’hui avec les pièces de la liste ci-dessous, et seulement celles-ci.',
-    `Occasion : ${occasion}. Météo : ${meteo}.`,
+    `Occasion : ${libelleOccasion(occasion)}. Météo : ${meteo}.`,
+    aideOccasion(occasion) ? `Ce que recouvre l’occasion : ${aideOccasion(occasion)}` : null,
     PROFIL,
-    occasion === 'Travail' ? TRAVAIL : null,
     portees,
     'Règles : un bas au plus et une paire de chaussures au plus ; plusieurs hauts ou vestes possibles en superposition ; tenue adaptée à l’occasion et à la météo ; chaque identifiant une seule fois.',
+    avecParfum ? 'Parfum : choisis aussi un seul parfum dans la liste des parfums, selon l’occasion, la météo et la tenue. Ne donne aucun conseil de dosage ni de zone.' : null,
     'Réponds uniquement avec un objet JSON, sans texte avant ou après et sans bloc de code, de cette forme :',
-    '{"pieces":[{"id":"identifiant de la liste","raison":"rôle de la pièce dans la tenue, en une phrase"}],"resume":"l’ensemble en deux phrases au plus"}',
+    avecParfum
+      ? '{"pieces":[{"id":"identifiant de la liste","raison":"rôle de la pièce dans la tenue, en une phrase"}],"resume":"l’ensemble en deux phrases au plus","parfum":{"id":"identifiant de la liste des parfums","raison":"pourquoi ce parfum aujourd’hui, en une phrase"}}'
+      : '{"pieces":[{"id":"identifiant de la liste","raison":"rôle de la pièce dans la tenue, en une phrase"}],"resume":"l’ensemble en deux phrases au plus"}',
     'Pièces disponibles, une par ligne :',
-    lignesPieces(pieces)
+    lignesPieces(pieces),
+    avecParfum ? 'Parfums possibles, un par ligne :' : null,
+    avecParfum ? parfums.map((x) => JSON.stringify({ id: x.id, nom: x.nom, marque: x.marque, saisons: x.saisons, occasions: x.occasions })).join('\n') : null
   ].filter((ligne) => ligne !== null).join('\n')
 }
 
@@ -401,7 +418,8 @@ export function historyFromDocs(docs) {
       noms: textes(data.noms),
       occasion: texteOuVide(data.occasion),
       meteo: texteOuVide(data.meteo),
-      resume: texteOuVide(data.resume)
+      resume: texteOuVide(data.resume),
+      parfum: texteOuVide(data.parfum)
     }
   }
   return history
@@ -411,14 +429,16 @@ export function historyRows(history) {
   return Object.keys(history).sort().reverse().map((date) => ({ date, ...history[date] }))
 }
 
-export function makeEntry(result, occasion, meteo) {
-  return {
+export function makeEntry(result, occasion, meteo, parfum = null) {
+  const entree = {
     ids: result.cards.map((x) => x.piece.id),
     noms: result.cards.map((x) => x.piece.nom),
     occasion,
     meteo,
     resume: result.resume
   }
+  if (typeof parfum === 'string' && parfum) entree.parfum = parfum
+  return entree
 }
 
 export function repeatNotes(cards, repeats) {
@@ -426,4 +446,73 @@ export function repeatNotes(cards, repeats) {
   return cards
     .filter((x) => repetees.has(x.piece.id))
     .map(({ piece }) => ({ piece, message: `Portée hier : aucun autre ${piece.categorie} n’est disponible dans le dressing.` }))
+}
+
+// Parfums
+
+// La saison vient du mois à Paris. La météo ne la change pas.
+const FORMAT_MOIS = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', month: 'numeric' })
+const SAISON_DU_MOIS = ['hiver', 'hiver', 'printemps', 'printemps', 'printemps', 'ete', 'ete', 'ete', 'automne', 'automne', 'automne', 'hiver']
+export const saisonParis = (now) => SAISON_DU_MOIS[Number(FORMAT_MOIS.format(now)) - 1]
+
+const SAISON_ABSENTE = {
+  printemps: 'Le printemps n’est pas coché sur sa fiche.',
+  ete: 'L’été n’est pas coché sur sa fiche.',
+  automne: 'L’automne n’est pas coché sur sa fiche.',
+  hiver: 'L’hiver n’est pas coché sur sa fiche.'
+}
+const OCCASION_ABSENTE = 'Cette occasion n’est pas cochée sur sa fiche.'
+const RIEN_COCHE = 'Ni la saison ni l’occasion ne sont cochées sur sa fiche.'
+
+const sources = (valeur) =>
+  (Array.isArray(valeur) ? valeur : [])
+    .filter((x) => typeof x?.url === 'string' && /^https:\/\//i.test(x.url))
+    .map((x) => ({ label: typeof x.label === 'string' && x.label ? x.label : x.url, url: x.url }))
+
+// Parfums reçus du connecteur : seuls les champs connus, avec le bon type.
+export function normalizePerfumes(payload) {
+  if (payload === null || typeof payload !== 'object' || !Array.isArray(payload.parfums)) return null
+  const vus = new Set()
+  const parfums = []
+  for (const x of payload.parfums) {
+    if (x === null || typeof x !== 'object') continue
+    if (typeof x.id !== 'string' || x.id === '' || vus.has(x.id) || typeof x.nom !== 'string') continue
+    vus.add(x.id)
+    parfums.push({
+      id: x.id,
+      nom: x.nom,
+      marque: texteOuVide(x.marque),
+      saisons: textes(x.saisons),
+      occasions: textes(x.occasions),
+      vaporisations: texteOuVide(x.vaporisations),
+      zones: texteOuVide(x.zones),
+      conseil: texteOuVide(x.conseil),
+      sources: sources(x.sources)
+    })
+  }
+  return parfums
+}
+
+// Premier groupe non vide : occasion et saison, occasion seule, saison seule, tous.
+// Au sport, sans flacon noté Sport, mieux vaut ne rien mettre.
+export function perfumeCandidates(parfums, occasion, saison) {
+  if (!Array.isArray(parfums) || parfums.length === 0) return { etat: 'aucun', candidats: [], ecart: null }
+  const pourOccasion = parfums.filter((x) => x.occasions.includes(occasion))
+  const pourSaison = (liste) => liste.filter((x) => x.saisons.includes(saison))
+  const choix = (candidats, ecart) => ({ etat: 'choix', candidats, ecart })
+  if (pourSaison(pourOccasion).length) return choix(pourSaison(pourOccasion), null)
+  if (pourOccasion.length) return choix(pourOccasion, SAISON_ABSENTE[saison] ?? null)
+  if (occasion === 'Sport') return { etat: 'sport', candidats: [], ecart: null }
+  if (pourSaison(parfums).length) return choix(pourSaison(parfums), OCCASION_ABSENTE)
+  return choix(parfums, RIEN_COCHE)
+}
+
+// Un seul candidat : il est pris. Sinon celui que Claude cite, avec sa raison ;
+// à défaut, le premier dans l'ordre des fiches, sans raison.
+export function choosePerfume(candidats, brut) {
+  if (!candidats.length) return null
+  if (candidats.length === 1) return { parfum: candidats[0], raison: null }
+  const cite = candidats.find((x) => x.id === brut?.id)
+  if (cite) return { parfum: cite, raison: texteOuVide(brut.raison) || null }
+  return { parfum: candidats[0], raison: null }
 }
