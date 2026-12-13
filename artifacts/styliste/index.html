@@ -731,10 +731,10 @@ function valeur(nom) { return document.querySelector(`input[name="${nom}"]:check
 function noteRegle() {
   switch (etat.historyState) {
     case 'ok': return null
-    case 'provisoire': return 'L’historique n’est pas encore confirmé : la règle des deux jours peut être incomplète.'
-    case 'absent': return 'La règle des deux jours n’a pas pu s’appliquer : l’historique n’est pas disponible ici.'
-    case 'chargement': return 'La règle des deux jours n’a pas pu s’appliquer : l’historique est encore en chargement.'
-    default: return 'La règle des deux jours n’a pas pu s’appliquer : l’historique n’a pas pu être lu.'
+    case 'provisoire': return 'L’historique n’est pas encore confirmé : la règle sur la tenue d’hier peut être incomplète.'
+    case 'absent': return 'La règle sur la tenue d’hier n’a pas pu s’appliquer : l’historique n’est pas disponible ici.'
+    case 'chargement': return 'La règle sur la tenue d’hier n’a pas pu s’appliquer : l’historique est encore en chargement.'
+    default: return 'La règle sur la tenue d’hier n’a pas pu s’appliquer : l’historique n’a pas pu être lu.'
   }
 }
 
@@ -794,7 +794,8 @@ async function proposer() {
     const lecture = await lireParfums()
     const choix = lecture.parfums ? perfumeCandidates(lecture.parfums, occasion, saisonParis(new Date())) : null
     const candidats = choix?.etat === 'choix' ? choix.candidats : []
-    const result = await askOutfit(demandeur(ctl.signal), buildOutfitPrompt(dispo.pieces, occasion, meteoDetail, recent, candidats), dispo.pieces)
+    const hier = dispo.tenueVeille.map((id) => dressing.find((x) => x.id === id)?.nom).filter(Boolean)
+    const result = await askOutfit(demandeur(ctl.signal), buildOutfitPrompt(dispo.pieces, occasion, meteoDetail, recent, candidats, hier), dispo.pieces, dispo.tenueVeille)
     if (!result.ok) {
       dire('etat-tenue', `Claude n’a pas donné de tenue valide après deux essais (${result.error}) Réessayez.`, true)
       return

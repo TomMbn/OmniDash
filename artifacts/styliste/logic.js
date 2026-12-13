@@ -21,28 +21,37 @@ export function previousDay(iso) {
   return jour.toISOString().slice(0, 10)
 }
 
-// Les hauts et bas portés la veille sont retirés. Une catégorie qui se
-// retrouve vide les récupère, et leurs identifiants sont signalés.
+// Règle de la veille, par type de pièce. Les bas, les pulls, les vestes et
+// les t-shirts en plusieurs exemplaires peuvent revenir le lendemain. Seule
+// une première couche en un seul exemplaire (t-shirt, polo, chemise) portée
+// la veille est retirée ; si plus aucun haut ne reste, elle revient et se
+// signale. La tenue de la veille (ses hauts et son bas) est renvoyée pour
+// refuser une tenue identique.
 // Un historique absent ou mal formé ne bloque rien : la page dit elle-même
 // quand la règle n'a pas pu s'appliquer.
+const PREMIERE_COUCHE = /t-?shirt|tee|débardeur|polo|chemise|henley/i
+const premiereCoucheUnique = (x) =>
+  x.categorie === 'haut' && PREMIERE_COUCHE.test(String(x.nom).normalize('NFC')) && !(x.quantite > 1)
+
 export function availableFor(pieces, history, today) {
   const entree = history !== null && typeof history === 'object' ? history[previousDay(today)] : undefined
   const ids = Array.isArray(entree?.ids) ? entree.ids.filter((x) => typeof x === 'string') : []
   const veille = new Set(ids)
-  const bloquees = new Set()
-  const repeats = []
 
-  for (const categorie of ['haut', 'bas']) {
-    const duType = pieces.filter((x) => x.categorie === categorie)
-    const portees = duType.filter((x) => veille.has(x.id))
-    for (const { id } of portees) {
-      if (portees.length === duType.length) repeats.push(id)
-      else bloquees.add(id)
-    }
-  }
+  const hauts = pieces.filter((x) => x.categorie === 'haut')
+  const aRetirer = hauts.filter((x) => veille.has(x.id) && premiereCoucheUnique(x))
+  const toutRetire = aRetirer.length > 0 && aRetirer.length === hauts.length
+  const bloquees = new Set(toutRetire ? [] : aRetirer.map((x) => x.id))
+  const repeats = toutRetire ? aRetirer.map((x) => x.id) : []
 
-  return { pieces: pieces.filter((x) => !bloquees.has(x.id)), repeats }
+  const tenueVeille = pieces
+    .filter((x) => (x.categorie === 'haut' || x.categorie === 'bas') && veille.has(x.id))
+    .map((x) => x.id)
+
+  return { pieces: pieces.filter((x) => !bloquees.has(x.id)), repeats, tenueVeille }
 }
+
+const memeEnsemble = (a, b) => a.length === b.length && a.every((x) => b.includes(x))
 
 // Les chaussures de style « habillé » (richelieus par exemple) font trop pour le
 // quotidien : elles ne sont proposées que pour l'occasion Habillé, même s'il
@@ -159,7 +168,7 @@ function lireJson(text) {
   }
 }
 
-export function parseOutfit(text, allowed) {
+export function parseOutfit(text, allowed, tenueVeille = []) {
   const reponse = lireJson(text)
   if (!Array.isArray(reponse?.pieces)) return refus('La réponse n’est pas au format JSON demandé.')
   if (reponse.pieces.length === 0) return refus('La tenue ne contient aucune pièce.')
@@ -179,6 +188,10 @@ export function parseOutfit(text, allowed) {
   const nombre = (categorie) => cards.filter((x) => x.piece.categorie === categorie).length
   if (nombre('bas') > 1) return refus('La tenue contient deux bas.')
   if (nombre('chaussures') > 1) return refus('La tenue contient deux paires de chaussures.')
+  const tenue = cards.filter((x) => x.piece.categorie === 'haut' || x.piece.categorie === 'bas').map((x) => x.piece.id)
+  if (tenueVeille.length && memeEnsemble(tenue, tenueVeille)) {
+    return refus('La tenue reprend exactement les hauts et le bas d’hier : change au moins un haut ou le bas.')
+  }
 
   return {
     ok: true,
@@ -198,8 +211,8 @@ async function avecRelance(ask, prompt, lire) {
   return lire(await ask(relance))
 }
 
-export function askOutfit(ask, prompt, allowed) {
-  return avecRelance(ask, prompt, (texte) => parseOutfit(texte, allowed))
+export function askOutfit(ask, prompt, allowed, tenueVeille = []) {
+  return avecRelance(ask, prompt, (texte) => parseOutfit(texte, allowed, tenueVeille))
 }
 
 // Dressing reçu du connecteur ou relu depuis la copie gardée. Seuls les
@@ -275,6 +288,12 @@ export function autoRefresh(lastCode) {
 const PROFIL = [
   'Profil : 1,90 m, 80 à 85 kg. Coupes droites ou légèrement amples. Matières naturelles de préférence. Pas de finitions côtelées sur un blouson.',
   'Couleurs : tons terre et noir à parts égales.',
+  'Superposition : un t-shirt porté sous un pull est plus clair que le pull ou dans la même teinte. Jamais de t-shirt foncé (noir, marine) sous un pull clair (écru, blanc, beige) ; un t-shirt blanc sous un pull foncé convient.',
+  'Ton sur ton : un haut et un bas de la même couleur sont permis, mais rarement ; la plupart du temps, préfère un contraste entre le haut visible et le bas.',
+  'Gris : deux pièces grises au plus dans une tenue.',
+  'Couches selon la température ressentie, à titre de repère et non de règle stricte : au-dessus de 18 °C, un t-shirt seul suffit ; de 12 à 18 °C, un pull, ou un t-shirt sous une surchemise ou une veste légère ; sous 12 °C, un manteau long ou une veste par-dessus un pull ; sous 6 °C, ajoute aussi écharpe, bonnet et gants s’ils sont dans la liste.',
+  'Manteau long : jamais sur un t-shirt seul, toujours avec un pull dessous. Les baskets blanches sont permises avec lui, sans être un choix à privilégier.',
+  'Pluie : sous une forte pluie, pas de chaussures en cuir lisse habillées ni de pièce claire fragile ; le manteau en laine supporte une pluie légère.',
   'Le vert n’est pas une couleur préférée : ne le mets pas en avant et ne choisis jamais une pièce parce qu’elle est verte. Si du vert apparaît malgré tout, il doit être sombre et éteint, jamais vif.'
 ].join('\n')
 
@@ -316,7 +335,7 @@ export const OCCASIONS = [
 export const libelleOccasion = (valeur) => OCCASIONS.find((o) => o.valeur === valeur)?.libelle ?? valeur
 const aideOccasion = (valeur) => OCCASIONS.find((o) => o.valeur === valeur)?.aide ?? null
 
-export function buildOutfitPrompt(pieces, occasion, meteo, recent = [], parfums = []) {
+export function buildOutfitPrompt(pieces, occasion, meteo, recent = [], parfums = [], hier = []) {
   const avecParfum = parfums.length > 1
   const portees = recent.length
     ? `Portées ces sept derniers jours : ${recent.map((x) => `${x.nom} : ${x.fois} fois`).join(' ; ')}. Varie : préfère les hauts et bas moins portés quand ils conviennent.`
@@ -327,8 +346,9 @@ export function buildOutfitPrompt(pieces, occasion, meteo, recent = [], parfums 
     aideOccasion(occasion) ? `Ce que recouvre l’occasion : ${aideOccasion(occasion)}` : null,
     PROFIL,
     portees,
+    hier.length ? `Tenue d’hier : ${hier.join(', ')}. Ne reprends pas exactement les mêmes hauts et le même bas ; garder une ou deux de ces pièces est permis.` : null,
     'Règles : un bas au plus et une paire de chaussures au plus ; plusieurs hauts ou vestes possibles en superposition ; tenue adaptée à l’occasion et à la météo ; chaque identifiant une seule fois.',
-    'Accessoires : ajoute ceux de la liste qui conviennent. Une montre se porte avec toutes les tenues, sauf au sport. Écharpe, bonnet et gants seulement s’il fait froid, venteux ou pluvieux.',
+    'Accessoires : ajoute ceux de la liste qui conviennent. Une montre se porte avec toutes les tenues, sauf au sport. Écharpe, bonnet et gants seulement sous 6 °C ressentis, ou par vent ou pluie froide.',
     avecParfum ? 'Parfum : choisis aussi un seul parfum dans la liste des parfums, selon l’occasion, la météo et la tenue. Ne donne aucun conseil de dosage ni de zone.' : null,
     'Réponds uniquement avec un objet JSON, sans texte avant ou après et sans bloc de code, de cette forme :',
     avecParfum

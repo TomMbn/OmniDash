@@ -12,38 +12,55 @@ test('la date suit Paris', () => {
   assert.equal(previousDay('2026-03-30'), '2026-03-29')
 })
 
-test('la veille bloque hauts et bas, pas les chaussures', () => {
-  const r = availableFor(pieces, { '2026-11-26': { ids: ['h1', 'c1'] } }, '2026-11-27')
-  assert.deepEqual(r.pieces.map((x) => x.id), ['h2', 'b1', 'c1'])
-  assert.deepEqual(r.repeats, [])
-})
+const t = (id, quantite = 1) => ({ id, nom: `T-shirt ${id}`, categorie: 'haut', quantite })
+const pull = (id) => ({ id, nom: `Pull ${id}`, categorie: 'haut', quantite: 1 })
 
-test('un seul bas porté la veille revient et se signale', () => {
-  const r = availableFor(pieces, { '2026-11-26': { ids: ['b1'] } }, '2026-11-27')
-  assert.ok(r.pieces.some((x) => x.id === 'b1'))
-  assert.deepEqual(r.repeats, ['b1'])
-})
-
-test('avant-hier ne bloque rien', () => {
-  assert.equal(availableFor(pieces, { '2026-11-25': { ids: ['h1', 'b1'] } }, '2026-11-27').pieces.length, 4)
-})
-
-test('vestes et accessoires de la veille peuvent revenir', () => {
-  const tout = [...pieces, p('v1', 'veste'), p('a1', 'accessoire')]
-  const r = availableFor(tout, { '2026-11-26': { ids: ['v1', 'a1'] } }, '2026-11-27')
+test('le lendemain, bas, pulls, chaussures et t-shirts en plusieurs exemplaires restent proposés', () => {
+  const tout = [pull('p1'), t('t6', 6), p('b1', 'bas'), p('c1', 'chaussures'), p('v1', 'veste')]
+  const r = availableFor(tout, { '2026-11-26': { ids: ['p1', 't6', 'b1', 'c1', 'v1'] } }, '2026-11-27')
   assert.deepEqual(r.pieces, tout)
   assert.deepEqual(r.repeats, [])
+  assert.deepEqual(r.tenueVeille, ['p1', 't6', 'b1'])
 })
 
-test('tous les hauts et le bas de la veille reviennent dans leur ordre', () => {
-  const r = availableFor(pieces, { '2026-11-26': { ids: ['b1', 'h2', 'h1', 'disparu'] } }, '2026-11-27')
-  assert.deepEqual(r.pieces, pieces)
-  assert.deepEqual(r.repeats, ['h1', 'h2', 'b1'])
+test('un t-shirt en un seul exemplaire porté la veille est retiré', () => {
+  const tout = [t('t1'), pull('p1'), p('b1', 'bas')]
+  const r = availableFor(tout, { '2026-11-26': { ids: ['t1', 'b1'] } }, '2026-11-27')
+  assert.deepEqual(r.pieces.map((x) => x.id), ['p1', 'b1'])
+  assert.deepEqual(r.repeats, [])
+})
+
+test('s’il ne reste aucun haut, le t-shirt revient et se signale', () => {
+  const r = availableFor([t('t1'), p('b1', 'bas')], { '2026-11-26': { ids: ['t1'] } }, '2026-11-27')
+  assert.equal(r.pieces.length, 2)
+  assert.deepEqual(r.repeats, ['t1'])
+})
+
+test('avant-hier ne compte pas', () => {
+  const r = availableFor([t('t1'), pull('p1')], { '2026-11-25': { ids: ['t1'] } }, '2026-11-27')
+  assert.equal(r.pieces.length, 2)
+  assert.deepEqual(r.tenueVeille, [])
+})
+
+test('une tenue identique à celle d’hier est refusée, une seule pièce changée suffit', () => {
+  const hier = ['h1', 'b1']
+  const meme = '{"pieces":[{"id":"h1"},{"id":"b1"},{"id":"c1"}]}'
+  const autre = '{"pieces":[{"id":"h2"},{"id":"b1"},{"id":"c1"}]}'
+  const ajout = '{"pieces":[{"id":"h1"},{"id":"h2"},{"id":"b1"}]}'
+  assert.match(parseOutfit(meme, pieces, hier).error, /exactement les hauts et le bas d’hier/)
+  assert.equal(parseOutfit(autre, pieces, hier).ok, true)
+  assert.equal(parseOutfit(ajout, pieces, hier).ok, true)
+  assert.equal(parseOutfit(meme, pieces).ok, true)
+})
+
+test('la demande rappelle la tenue d’hier', () => {
+  assert.match(buildOutfitPrompt(pieces, 'Travail', 'Froid', [], [], ['Pull', 'Chino']), /Tenue d’hier : Pull, Chino\. Ne reprends pas exactement/)
+  assert.ok(!buildOutfitPrompt(pieces, 'Travail', 'Froid').includes('Tenue d’hier'))
 })
 
 test('historique vide ou entrée incomplète', () => {
   for (const history of [{}, { '2026-11-26': {} }, { '2026-11-26': null }]) {
-    assert.deepEqual(availableFor(pieces, history, '2026-11-27'), { pieces, repeats: [] })
+    assert.deepEqual(availableFor(pieces, history, '2026-11-27'), { pieces, repeats: [], tenueVeille: [] })
   }
 })
 
@@ -166,13 +183,13 @@ test('historique absent ou ids invalides ne lèvent rien', () => {
     { '2026-11-26': { ids: null } }, { '2026-11-26': 'h1' }
   ]
   for (const history of cas) {
-    assert.deepEqual(availableFor(pieces, history, '2026-11-27'), { pieces, repeats: [] })
+    assert.deepEqual(availableFor(pieces, history, '2026-11-27'), { pieces, repeats: [], tenueVeille: [] })
   }
 })
 
 test('ids non textuels ignorés dans la veille', () => {
-  const r = availableFor(pieces, { '2026-11-26': { ids: [null, 3, 'h1'] } }, '2026-11-27')
-  assert.deepEqual(r.pieces.map((x) => x.id), ['h2', 'b1', 'c1'])
+  const r = availableFor([t('t1'), pull('p1')], { '2026-11-26': { ids: [null, 3, 't1'] } }, '2026-11-27')
+  assert.deepEqual(r.pieces.map((x) => x.id), ['p1'])
 })
 
 test('le dressing du connecteur est nettoyé', () => {
@@ -625,5 +642,19 @@ test('le parfum porté entre dans l’historique, les anciennes entrées restent
 test('la demande de tenue prévoit les accessoires', () => {
   const prompt = buildOutfitPrompt(pieces, 'Travail', 'Froid')
   assert.match(prompt, /montre se porte avec toutes les tenues, sauf au sport/)
-  assert.match(prompt, /Écharpe, bonnet et gants seulement s’il fait froid/)
+  assert.match(prompt, /Écharpe, bonnet et gants seulement sous 6 °C/)
+})
+
+test('la demande interdit un t-shirt foncé sous un pull clair', () => {
+  assert.match(buildOutfitPrompt(pieces, 'Travail', 'Froid'), /Jamais de t-shirt foncé \(noir, marine\) sous un pull clair/)
+})
+
+test('la demande donne les repères de couches, de couleurs et de pluie', () => {
+  const prompt = buildOutfitPrompt(pieces, 'Travail', 'Froid')
+  assert.match(prompt, /sous 12 °C, un manteau long ou une veste par-dessus un pull/)
+  assert.match(prompt, /Manteau long : jamais sur un t-shirt seul/)
+  assert.match(prompt, /baskets blanches sont permises avec lui, sans être un choix à privilégier/)
+  assert.match(prompt, /deux pièces grises au plus/)
+  assert.match(prompt, /Ton sur ton : .* permis, mais rarement/)
+  assert.match(prompt, /Pluie : sous une forte pluie/)
 })
